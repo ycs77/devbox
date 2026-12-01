@@ -5,6 +5,15 @@
 - Node.js v26
 - TypeScript formatting: 2 spaces, single quotes, no semicolons, trailing commas
 
+## Design
+
+Optimize for code that both humans and agents can easily read, understand, modify, and verify—use this to guide trade-offs rather than optimizing for line count or abstraction alone:
+
+- Default to named functions, direct imports, and top-to-bottom readable flows for ordinary logic; this is a default, not a ban on factories, contribution objects, or dependency injection.
+- Prefer direct calls over generic dependency containers, speculative extension frameworks, or pass-through-only layers.
+- Keep locking, state publication, and failure-recovery invariants centralized in their owning modules rather than scattering consistency rules across callers to shorten flows.
+- When designing or changing operation or adapter boundaries, follow `docs/adr/0055-module-mocks-at-system-boundaries.md`: keep interfaces limited to genuine operational inputs and real internal collaborators, preferring system-boundary module mocks over test-only dependency parameters.
+
 ## Verification
 
 Beyond `pnpm check`:
