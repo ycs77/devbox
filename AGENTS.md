@@ -9,7 +9,8 @@
 
 Beyond `pnpm check`:
 
-- **Packaging changes** (`package.json`, `bin/`, tsdown bundle, command registration): run `pnpm smoke`.
+- **Packaging changes** (`package.json`, `bin/`, tsdown bundle, command registration): run `pnpm smoke`. It verifies packing (building via `prepack`), installation, and CLI behavior without invoking Docker.
+- **Docker verification**: follow the `verify-devbox` skill with an explicitly selected, exclusively owned disposable daemon; passing `pnpm smoke` does not verify Docker behavior.
 - **Before release**: run `pnpm smoke` and the `verify-devbox` skill.
 
 ## AI team

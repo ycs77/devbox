@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
-import { homedir, tmpdir } from 'node:os'
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -56,48 +56,9 @@ try {
 
   const shellHelp = (await run(cli, ['sh', '--help'])).stdout
   assert.match(shellHelp, /Usage:\n  \$ devbox sh/)
-
-  const home = join(workspace, 'home')
-  const dockerEnvironment = {
-    HOME: home,
-    DOCKER_CONFIG: process.env.DOCKER_CONFIG ?? join(homedir(), '.docker'),
-  }
-  const dockerAvailable =
-    spawnSync('docker', ['info'], {
-      env: { ...process.env, ...dockerEnvironment },
-      stdio: 'ignore',
-    }).status === 0 &&
-    spawnSync('docker', ['compose', 'version'], {
-      env: { ...process.env, ...dockerEnvironment },
-      stdio: 'ignore',
-    }).status === 0
-  if (dockerAvailable) {
-    const sandbox = join(workspace, 'sandbox')
-    const devboxHome = join(home, '.devbox')
-    const stateDirectory = join(devboxHome, 'projects', 'smoke')
-    const missingImage = `devbox-smoke-missing-${process.pid}-${Date.now()}:latest`
-    await mkdir(sandbox)
-    await mkdir(stateDirectory, { recursive: true })
-    await writeFile(
-      join(devboxHome, 'config.yaml'),
-      'version: 1\nnode: []\nagent: []\nagent_notifications: false\n',
-    )
-    await writeFile(
-      join(devboxHome, 'projects.yaml'),
-      `version: 1\nprojects:\n  ${JSON.stringify(sandbox)}:\n    identity: smoke\n    name: smoke\n`,
-    )
-    await writeFile(
-      join(stateDirectory, 'compose.yaml'),
-      `name: smoke\nservices:\n  devbox:\n    image: ${missingImage}\n    pull_policy: never\n`,
-    )
-
-    const lifecycle = await run(cli, ['up'], {
-      cwd: sandbox,
-      env: dockerEnvironment,
-      expectedCode: 1,
-    })
-    assert.match(lifecycle.stderr, new RegExp(missingImage))
-  }
 } finally {
   await rm(workspace, { recursive: true, force: true })
 }
+
+console.log('Package smoke passed: packed, installed, and verified CLI.')
+console.log('Docker verification not run. Use verify-devbox with an exclusive disposable daemon.')
