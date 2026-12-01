@@ -21,6 +21,8 @@ Each role runs in its namesake Herdr tab:
 - **build**: Sole writer. Implement specs, pass `pnpm check`, commit, and report the hash to **orchestrator**.
 - **review**: Read-only. Audit the specified revision against the spec and report findings to **orchestrator**.
 
+Treat a dispatched task as done only after the tab posts its actual report—Herdr `idle` status can appear while the tab's background subagents are still running.
+
 ## Agent skills
 
 ### Product brief
