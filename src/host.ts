@@ -4,11 +4,6 @@ import { failure, success, type Result } from './result.js'
 
 const execFile = promisify(execFileCallback)
 
-export interface HostEnvironment {
-  readonly run: (file: string, args: readonly string[]) => Promise<void>
-  readonly runDirect?: (file: string, args: readonly string[]) => Promise<void>
-}
-
 export class HostCommandError extends Error {
   public constructor(
     file: string,
@@ -22,35 +17,31 @@ export class HostCommandError extends Error {
 
 const supportedHostAction = 'Start Docker Desktop and ensure Docker Compose is available.'
 
-export function currentHostEnvironment(): HostEnvironment {
-  return {
-    run: async (file, args) => {
-      await execFile(file, args)
-    },
-    runDirect: async (file, args) =>
-      new Promise<void>((resolve, reject) => {
-        const command = spawn(file, args, { stdio: 'inherit' })
-        command.once('error', reject)
-        command.once('close', code => {
-          if (code === 0) {
-            resolve()
-            return
-          }
-          reject(new HostCommandError(file, args, code ?? 1))
-        })
-      }),
-  }
+export async function runHostCommand(file: string, args: readonly string[]): Promise<void> {
+  await execFile(file, args)
 }
 
-export async function validateSupportedHost(
-  environment: HostEnvironment = currentHostEnvironment(),
-): Promise<Result<void>> {
+export async function runDirectHostCommand(file: string, args: readonly string[]): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const command = spawn(file, args, { stdio: 'inherit' })
+    command.once('error', reject)
+    command.once('close', code => {
+      if (code === 0) {
+        resolve()
+        return
+      }
+      reject(new HostCommandError(file, args, code ?? 1))
+    })
+  })
+}
+
+export async function validateSupportedHost(): Promise<Result<void>> {
   for (const [file, args, description] of [
     ['docker', ['--version'], 'Docker'],
     ['docker', ['compose', 'version'], 'Docker Compose'],
   ] as const) {
     try {
-      await environment.run(file, args)
+      await runHostCommand(file, args)
     } catch {
       return failure({
         kind: 'validation',

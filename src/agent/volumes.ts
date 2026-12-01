@@ -1,11 +1,8 @@
 import { parse } from 'yaml'
-import { currentHostEnvironment, type HostEnvironment } from '../host.js'
+import { runHostCommand } from '../host.js'
 import { failure, success, type Result } from '../result.js'
 
-export async function ensureSharedAgentVolumes(
-  composeSource: string,
-  environment: HostEnvironment = currentHostEnvironment(),
-): Promise<Result<void>> {
+export async function ensureSharedAgentVolumes(composeSource: string): Promise<Result<void>> {
   const volumeNames = new Set<string>()
   try {
     const definition: unknown = parse(composeSource)
@@ -44,7 +41,7 @@ export async function ensureSharedAgentVolumes(
   }
 
   for (const volumeName of volumeNames) {
-    await environment.run('docker', ['volume', 'create', '--driver', 'local', volumeName])
+    await runHostCommand('docker', ['volume', 'create', '--driver', 'local', volumeName])
   }
   return success(undefined)
 }

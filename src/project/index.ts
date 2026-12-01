@@ -17,7 +17,7 @@ import {
   type RuntimeCatalog,
 } from '../configuration/index.js'
 import { confirm, editGlobal, editLocal, selectNodeReplacement } from '../configuration/prompter.js'
-import { currentHostEnvironment, type HostEnvironment, validateSupportedHost } from '../host.js'
+import { runDirectHostCommand, validateSupportedHost } from '../host.js'
 import { failure, InterruptedError, success, type Result } from '../result.js'
 import { withStateLocks, type StateLockContext } from '../state-lock/index.js'
 import { ProjectPublication, readOptionalText, writeAtomically } from './publication.js'
@@ -63,7 +63,6 @@ export interface RemoveProjectInput {
   readonly signal?: AbortSignal
   readonly confirm?: ConfirmationHandler
   readonly yes?: boolean
-  readonly environment?: HostEnvironment
 }
 
 export type SandboxLifecycleCommand = 'up' | 'down' | 'stop'
@@ -74,7 +73,6 @@ export interface SandboxCommandInput {
   readonly root?: string
   readonly devboxHome?: string
   readonly signal?: AbortSignal
-  readonly environment?: HostEnvironment
 }
 
 export interface ConfigurationOperation {
@@ -524,8 +522,7 @@ async function removeProjectUnlocked(
     throw new InterruptedError()
   }
   const stateDirectory = projectStateDirectory(registration.identity, paths.home)
-  const environment = input.environment ?? currentHostEnvironment()
-  await (environment.runDirect ?? environment.run)('docker', [
+  await runDirectHostCommand('docker', [
     'compose',
     '--file',
     join(stateDirectory, 'compose.yaml'),
@@ -600,7 +597,6 @@ async function runSandboxCommandUnlocked(
     return notRegistered(projectRoot)
   }
 
-  const environment = input.environment ?? currentHostEnvironment()
   const composePath = join(projectStateDirectory(registration.identity, paths.home), 'compose.yaml')
   if (command === 'up') {
     const composeState = await readOptionalText(composePath)
@@ -615,7 +611,7 @@ async function runSandboxCommandUnlocked(
         nextAction: 'Run devbox config to publish the Sandbox definition, then retry devbox up.',
       })
     }
-    const volumes = await ensureSharedAgentVolumes(composeState.value, environment)
+    const volumes = await ensureSharedAgentVolumes(composeState.value)
     if (!volumes.ok) {
       return volumes
     }
@@ -626,12 +622,7 @@ async function runSandboxCommandUnlocked(
       : command === 'sh'
         ? ['exec', '--user', 'devbox', 'devbox', 'bash']
         : [command]
-  await (environment.runDirect ?? environment.run)('docker', [
-    'compose',
-    '--file',
-    composePath,
-    ...operation,
-  ])
+  await runDirectHostCommand('docker', ['compose', '--file', composePath, ...operation])
   return success(undefined)
 }
 
