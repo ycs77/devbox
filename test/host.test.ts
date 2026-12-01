@@ -29,11 +29,11 @@ beforeEach(() => {
 
 describe('validateSupportedHost', () => {
   it.each([
-    [1, 'Docker'],
-    [2, 'Docker Compose'],
+    ['Docker', 1],
+    ['Docker Compose', 2],
   ] as const)(
     'reports missing prerequisite %s without forwarding output',
-    async (failureAt, name) => {
+    async (name, failureAt) => {
       let calls = 0
       processes.execFile.mockImplementation((_file, _args, callback) => {
         callback(++calls === failureAt ? new Error('not found') : null, '', '')
@@ -64,23 +64,27 @@ describe('validateSupportedHost', () => {
 })
 
 describe('direct host commands', () => {
-  it.each([0, 17])('inherits stdio and preserves exit status %s', async code => {
+  it('resolves on exit zero with inherited stdio', async () => {
     const child = new ChildProcess()
     vi.mocked(spawn).mockReturnValue(child)
     const command = runDirectHostCommand('docker', ['compose', 'down'])
-    const outcome =
-      code === 0
-        ? expect(command).resolves.toBeUndefined()
-        : expect(command).rejects.toMatchObject({
-            name: 'HostCommandError',
-            exitCode: 17,
-            message: 'docker compose down exited with status 17.',
-          })
-    child.emit('close', code)
-    await outcome
+    child.emit('close', 0)
+
+    await expect(command).resolves.toBeUndefined()
     expect(spawn).toHaveBeenCalledWith('docker', ['compose', 'down'], { stdio: 'inherit' })
-    if (code !== 0) {
-      await expect(command).rejects.toBeInstanceOf(HostCommandError)
-    }
+  })
+
+  it('rejects a nonzero exit with HostCommandError and its original exit code', async () => {
+    const child = new ChildProcess()
+    vi.mocked(spawn).mockReturnValue(child)
+    const command = runDirectHostCommand('docker', ['compose', 'down'])
+    child.emit('close', 17)
+
+    await expect(command).rejects.toBeInstanceOf(HostCommandError)
+    await expect(command).rejects.toMatchObject({
+      exitCode: 17,
+      message: 'docker compose down exited with status 17.',
+    })
+    expect(spawn).toHaveBeenCalledWith('docker', ['compose', 'down'], { stdio: 'inherit' })
   })
 })
