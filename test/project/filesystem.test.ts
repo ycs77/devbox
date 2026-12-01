@@ -231,6 +231,7 @@ describe('Project filesystem failures', () => {
     await expect(readFile(localPath, 'utf8')).resolves.toBe(localBefore)
     await expect(readFile(secondLocalPath, 'utf8')).resolves.toBe(secondLocalBefore)
   })
+
   it('leaves published files untouched when staging a later definition fails', async () => {
     await createProjectState()
     const globalPath = join(devboxHome, 'config.yaml')
