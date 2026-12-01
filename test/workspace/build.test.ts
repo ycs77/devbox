@@ -7,13 +7,14 @@ import ompAgentConfig from '../../src/agent/image-defaults/.omp/agent/config.yml
 import agentInstructions from '../../src/agent/image-defaults/AGENTS.md?raw'
 import { failure, success } from '../../src/result.js'
 import { withStateLocks } from '../../src/state-lock/index.js'
-import {
-  buildWorkspace,
-  type DockerBuildInvocation,
-  WORKSPACE_IMAGE,
-} from '../../src/workspace/build.js'
+import { buildWorkspace, WORKSPACE_IMAGE } from '../../src/workspace/build.js'
+import { runDockerBuild, type DockerBuildInvocation } from '../../src/workspace/docker-build.js'
 import bashAliases from '../../src/workspace/image-defaults/.bash_aliases?raw'
 import gitconfig from '../../src/workspace/image-defaults/.gitconfig?raw'
+
+vi.mock('../../src/workspace/docker-build.js', () => ({
+  runDockerBuild: vi.fn(),
+}))
 
 const temporaryDirectories: string[] = []
 
@@ -73,6 +74,7 @@ describe('buildWorkspace', () => {
     hostGroupId = 1000
     vi.spyOn(process, 'getuid').mockImplementation(() => hostUserId)
     vi.spyOn(process, 'getgid').mockImplementation(() => hostGroupId)
+    vi.mocked(runDockerBuild).mockReset().mockResolvedValue(success(undefined))
   })
 
   it('refreshes all packaged assets before every Docker build without changing user configuration', async () => {
@@ -101,18 +103,16 @@ describe('buildWorkspace', () => {
         await writeFile(destination, staleContent)
       }
 
-      const result = await buildWorkspace({
-        devboxHome,
-        executeDockerBuild: async input => {
-          for (const [relativePath, content] of defaults) {
-            expect(await readFile(join(input.context, relativePath), 'utf8')).toBe(content)
-          }
-          const dockerignore = await readFile(join(input.context, '.dockerignore'), 'utf8')
-          expect(dockerignore.split('\n')).toContain('*')
-          expect(dockerignore).not.toContain('!unrelated.txt')
-          return success(undefined)
-        },
+      vi.mocked(runDockerBuild).mockImplementationOnce(async input => {
+        for (const [relativePath, content] of defaults) {
+          expect(await readFile(join(input.context, relativePath), 'utf8')).toBe(content)
+        }
+        const dockerignore = await readFile(join(input.context, '.dockerignore'), 'utf8')
+        expect(dockerignore.split('\n')).toContain('*')
+        expect(dockerignore).not.toContain('!unrelated.txt')
+        return success(undefined)
       })
+      const result = await buildWorkspace({ devboxHome })
 
       expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
     }
@@ -133,7 +133,6 @@ describe('buildWorkspace', () => {
       expect(
         await buildWorkspace({
           devboxHome,
-          executeDockerBuild: async () => success(undefined),
         }),
       ).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
 
@@ -144,34 +143,32 @@ describe('buildWorkspace', () => {
       await writeGlobalConfiguration(devboxHome, { node: [], agent: agents })
       const before = await readFile(join(devboxHome, 'config.yaml'), 'utf8')
 
-      const result = await buildWorkspace({
-        devboxHome,
-        executeDockerBuild: async input => {
-          for (const relativePath of ['.claude/settings.json', '.omp/agent/config.yml']) {
-            await expect(readFile(join(input.context, relativePath))).rejects.toMatchObject({
-              code: 'ENOENT',
-            })
-          }
-          if (agents.length > 0) {
-            expect(await readFile(join(input.context, 'AGENTS.md'), 'utf8')).toBe(agentInstructions)
-          } else {
-            await expect(readFile(join(input.context, 'AGENTS.md'))).rejects.toMatchObject({
-              code: 'ENOENT',
-            })
-          }
-          const dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
-          const dockerignore = await readFile(join(input.context, '.dockerignore'), 'utf8')
-          expect(dockerfile).not.toContain('COPY --chown=devbox:devbox .claude/')
-          expect(dockerfile).not.toContain('COPY --chown=devbox:devbox .omp/')
-          expect(dockerignore).not.toContain('!.claude')
-          expect(dockerignore).not.toContain('!.omp')
-          if (agents.length === 0) {
-            expect(dockerfile).not.toContain('COPY --chown=devbox:devbox AGENTS.md')
-            expect(dockerignore).not.toContain('!AGENTS.md')
-          }
-          return success(undefined)
-        },
+      vi.mocked(runDockerBuild).mockImplementationOnce(async input => {
+        for (const relativePath of ['.claude/settings.json', '.omp/agent/config.yml']) {
+          await expect(readFile(join(input.context, relativePath))).rejects.toMatchObject({
+            code: 'ENOENT',
+          })
+        }
+        if (agents.length > 0) {
+          expect(await readFile(join(input.context, 'AGENTS.md'), 'utf8')).toBe(agentInstructions)
+        } else {
+          await expect(readFile(join(input.context, 'AGENTS.md'))).rejects.toMatchObject({
+            code: 'ENOENT',
+          })
+        }
+        const dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
+        const dockerignore = await readFile(join(input.context, '.dockerignore'), 'utf8')
+        expect(dockerfile).not.toContain('COPY --chown=devbox:devbox .claude/')
+        expect(dockerfile).not.toContain('COPY --chown=devbox:devbox .omp/')
+        expect(dockerignore).not.toContain('!.claude')
+        expect(dockerignore).not.toContain('!.omp')
+        if (agents.length === 0) {
+          expect(dockerfile).not.toContain('COPY --chown=devbox:devbox AGENTS.md')
+          expect(dockerignore).not.toContain('!AGENTS.md')
+        }
+        return success(undefined)
       })
+      const result = await buildWorkspace({ devboxHome })
 
       expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
       expect(await readFile(claudeHostConfiguration, 'utf8')).toBe('{"theme":"custom"}')
@@ -189,24 +186,28 @@ describe('buildWorkspace', () => {
     const blockedAsset = join(devboxHome, 'build', '.gitconfig')
     await mkdir(blockedAsset, { recursive: true })
     await writeFile(join(blockedAsset, 'sentinel'), 'keep')
-    let buildAttempts = 0
-    const executeDockerBuild = async () => {
-      buildAttempts += 1
-      return success(undefined)
-    }
 
-    await expect(buildWorkspace({ devboxHome, executeDockerBuild })).rejects.toMatchObject({
+    await expect(buildWorkspace({ devboxHome })).rejects.toMatchObject({
       code: 'EISDIR',
     })
-    expect(buildAttempts).toBe(0)
+    expect(runDockerBuild).not.toHaveBeenCalled()
     expect(await readFile(join(blockedAsset, 'sentinel'), 'utf8')).toBe('keep')
 
     await rm(blockedAsset, { recursive: true })
-    expect(await buildWorkspace({ devboxHome, executeDockerBuild })).toEqual({
+    expect(await buildWorkspace({ devboxHome })).toEqual({
       ok: true,
       value: { image: WORKSPACE_IMAGE },
     })
-    expect(buildAttempts).toBe(1)
+    expect(vi.mocked(runDockerBuild).mock.calls).toEqual([
+      [
+        {
+          context: join(devboxHome, 'build'),
+          image: WORKSPACE_IMAGE,
+          noCache: false,
+          buildArgs: { USER_ID: '1000', GROUP_ID: '1000' },
+        },
+      ],
+    ])
     expect(await readFile(blockedAsset, 'utf8')).toBe(gitconfig)
   })
 
@@ -219,13 +220,13 @@ describe('buildWorkspace', () => {
     let invocation: DockerBuildInvocation | undefined
     let dockerfile = ''
 
+    vi.mocked(runDockerBuild).mockImplementation(async input => {
+      invocation = input
+      dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
+      return success(undefined)
+    })
     const result = await buildWorkspace({
       devboxHome,
-      executeDockerBuild: async input => {
-        invocation = input
-        dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
-        return success(undefined)
-      },
     })
 
     expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
@@ -245,21 +246,14 @@ describe('buildWorkspace', () => {
     await writeGlobalConfiguration(devboxHome, { node: [], agent: [] })
     hostUserId = 0
     hostGroupId = 0
-    let buildAttempts = 0
 
-    const result = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async () => {
-        buildAttempts += 1
-        return success(undefined)
-      },
-    })
+    const result = await buildWorkspace({ devboxHome })
 
     expect(result).toMatchObject({
       ok: false,
       error: { kind: 'validation', code: 'invalid-host-identity' },
     })
-    expect(buildAttempts).toBe(0)
+    expect(runDockerBuild).not.toHaveBeenCalled()
   })
 
   it('serializes access to the shared Build context', async () => {
@@ -278,7 +272,6 @@ describe('buildWorkspace', () => {
     try {
       const result = await buildWorkspace({
         devboxHome,
-        executeDockerBuild: async () => success(undefined),
       })
 
       expect(result).toMatchObject({
@@ -307,21 +300,18 @@ describe('buildWorkspace', () => {
     let generatedAgentInstructions = ''
     let dockerignore = ''
 
-    const result = await buildWorkspace({
-      devboxHome,
-      noCache: true,
-      executeDockerBuild: async input => {
-        invocation = input
-        dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
-        entrypoint = await readFile(join(input.context, 'entrypoint.sh'), 'utf8')
-        supervisord = await readFile(join(input.context, 'supervisord.conf'), 'utf8')
-        claudeSettings = await readFile(join(input.context, '.claude', 'settings.json'), 'utf8')
-        ompAgentConfig = await readFile(join(input.context, '.omp', 'agent', 'config.yml'), 'utf8')
-        generatedAgentInstructions = await readFile(join(input.context, 'AGENTS.md'), 'utf8')
-        dockerignore = await readFile(join(input.context, '.dockerignore'), 'utf8')
-        return success(undefined)
-      },
+    vi.mocked(runDockerBuild).mockImplementationOnce(async input => {
+      invocation = input
+      dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
+      entrypoint = await readFile(join(input.context, 'entrypoint.sh'), 'utf8')
+      supervisord = await readFile(join(input.context, 'supervisord.conf'), 'utf8')
+      claudeSettings = await readFile(join(input.context, '.claude', 'settings.json'), 'utf8')
+      ompAgentConfig = await readFile(join(input.context, '.omp', 'agent', 'config.yml'), 'utf8')
+      generatedAgentInstructions = await readFile(join(input.context, 'AGENTS.md'), 'utf8')
+      dockerignore = await readFile(join(input.context, '.dockerignore'), 'utf8')
+      return success(undefined)
     })
+    const result = await buildWorkspace({ devboxHome, noCache: true })
 
     expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
     expect(invocation).toMatchObject({
@@ -419,13 +409,11 @@ describe('buildWorkspace', () => {
     })
     let dockerfile = ''
 
-    const result = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async input => {
-        dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
-        return success(undefined)
-      },
+    vi.mocked(runDockerBuild).mockImplementationOnce(async input => {
+      dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
+      return success(undefined)
     })
+    const result = await buildWorkspace({ devboxHome })
 
     expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
     expect(dockerfile).toContain("npx -y skills add ycs77/skills -g -a codex -s '*' -y")
@@ -441,13 +429,11 @@ describe('buildWorkspace', () => {
     })
     let dockerfile = ''
 
-    const result = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async input => {
-        dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
-        return success(undefined)
-      },
+    vi.mocked(runDockerBuild).mockImplementationOnce(async input => {
+      dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
+      return success(undefined)
     })
+    const result = await buildWorkspace({ devboxHome })
 
     expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
     expect(dockerfile.match(/-a codex/g)).toHaveLength(1)
@@ -463,13 +449,11 @@ describe('buildWorkspace', () => {
     })
     let dockerfile = ''
 
-    const result = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async input => {
-        dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
-        return success(undefined)
-      },
+    vi.mocked(runDockerBuild).mockImplementationOnce(async input => {
+      dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
+      return success(undefined)
     })
+    const result = await buildWorkspace({ devboxHome })
 
     expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
     expect(dockerfile).not.toContain('Install Agent Notification Plugins')
@@ -485,13 +469,11 @@ describe('buildWorkspace', () => {
     })
     let dockerfile = ''
 
-    const result = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async input => {
-        dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
-        return success(undefined)
-      },
+    vi.mocked(runDockerBuild).mockImplementationOnce(async input => {
+      dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
+      return success(undefined)
     })
+    const result = await buildWorkspace({ devboxHome })
 
     expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
     expect(dockerfile).toContain('curl -fsSL https://antigravity.google/cli/install.sh | bash')
@@ -515,14 +497,12 @@ describe('buildWorkspace', () => {
     let dockerfile = ''
     let entrypoint = ''
 
-    const result = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async input => {
-        dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
-        entrypoint = await readFile(join(input.context, 'entrypoint.sh'), 'utf8')
-        return success(undefined)
-      },
+    vi.mocked(runDockerBuild).mockImplementationOnce(async input => {
+      dockerfile = await readFile(join(input.context, 'Dockerfile'), 'utf8')
+      entrypoint = await readFile(join(input.context, 'entrypoint.sh'), 'utf8')
+      return success(undefined)
     })
+    const result = await buildWorkspace({ devboxHome })
 
     expect(result).toEqual({ ok: true, value: { image: WORKSPACE_IMAGE } })
     expect(dockerfile).not.toContain('NODE_RUNTIME_VERSION')
@@ -543,16 +523,15 @@ describe('buildWorkspace', () => {
     })
     const before = await readFile(join(devboxHome, 'config.yaml'), 'utf8')
 
-    const result = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async () =>
-        failure({
-          kind: 'operational',
-          code: 'docker-build-failed',
-          observed: 'Docker failed to build devbox-workspace:latest.',
-          nextAction: 'Inspect the Docker output; the prior Workspace image is unchanged.',
-        }),
-    })
+    vi.mocked(runDockerBuild).mockResolvedValueOnce(
+      failure({
+        kind: 'operational',
+        code: 'docker-build-failed',
+        observed: 'Docker failed to build devbox-workspace:latest.',
+        nextAction: 'Inspect the Docker output; the prior Workspace image is unchanged.',
+      }),
+    )
+    const result = await buildWorkspace({ devboxHome })
 
     expect(result).toMatchObject({
       ok: false,
@@ -564,15 +543,8 @@ describe('buildWorkspace', () => {
   it('fails without building when Global configuration is missing', async () => {
     const sandbox = await temporaryDirectory()
     const devboxHome = join(sandbox, '.devbox')
-    let dockerInvoked = false
 
-    const result = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async () => {
-        dockerInvoked = true
-        return success(undefined)
-      },
-    })
+    const result = await buildWorkspace({ devboxHome })
 
     expect(result).toMatchObject({
       ok: false,
@@ -582,6 +554,6 @@ describe('buildWorkspace', () => {
         nextAction: 'Run devbox init to commit Global configuration before devbox build.',
       },
     })
-    expect(dockerInvoked).toBe(false)
+    expect(runDockerBuild).not.toHaveBeenCalled()
   })
 })

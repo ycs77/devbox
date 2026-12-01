@@ -1,12 +1,14 @@
-# Prefer module mocks at initialization and configuration system boundaries
+# Prefer module mocks at operation system boundaries
 
-Initialization and configuration operations use direct imports of system-boundary adapters and module mocks in tests, rather than dependency parameters added solely for tests. This favors a small production interface and a single interactive configuration path while keeping publication, Project-registry, and command-lock behaviour under test.
+Initialization, configuration, Sandbox operations, and Workspace builds use direct imports of system-boundary adapters and module mocks in tests, rather than dependency parameters added solely for tests. This favors small production interfaces while keeping publication, Project-registry, command-lock, and build-context behaviour under test.
 
 ## Interaction boundary
 
 Only system-boundary adapters may be mocked: terminal interaction, external processes, and filesystem failure injection through `node:fs/promises` and memfs. Internal publication, registry, and lock collaborators remain real so operation tests exercise validation, coordination, and persistence together.
 
 Named terminal functions receive explicit per-call `signal`, `input`, and `output` options; they do not share mutable module-level I/O state or require a prompter factory. CLI scope selection and removal confirmation use this boundary too, while removal keeps its narrow confirmation callback. Each operation or initialization-setup test file owns and resets its boundary mocks instead of sharing a generic mock framework.
+
+Named host functions distinguish buffered commands from commands with inherited stdio. Workspace builds use a separate named Docker execution adapter because their structured invocation and failure-result contract differ from Compose commands. Operation tests replace these adapters without mocking configuration, build-context generation, or other internal collaborators.
 
 Tests may observe boundary arguments and whether interaction occurs when these express user-visible behaviour, such as confirmation details or no prompt while a required lock is busy. Internal call order and incidental collaborator calls are not contracts. Public interface changes use behavioural Red → Green tests with real internal collaborators.
 

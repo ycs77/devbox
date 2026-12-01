@@ -1,5 +1,3 @@
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -20,30 +18,17 @@ import {
   type NodeWorkspaceContribution,
 } from '../runtimes/node/build.js'
 import { withStateLocks } from '../state-lock/index.js'
+import { runDockerBuild, type DockerBuildInvocation } from './docker-build.js'
 import bashAliases from './image-defaults/.bash_aliases?raw'
 import gitconfig from './image-defaults/.gitconfig?raw'
 import { WORKSPACE_IMAGE } from './image.js'
 
 export { WORKSPACE_IMAGE } from './image.js'
 
-export interface DockerBuildInvocation {
-  readonly context: string
-  readonly image: string
-  readonly noCache: boolean
-  readonly buildArgs: {
-    readonly USER_ID: string
-    readonly GROUP_ID: string
-  }
-}
-
 export interface BuildWorkspaceInput {
   readonly devboxHome?: string
   readonly signal?: AbortSignal
   readonly noCache?: boolean
-  readonly executeDockerBuild?: (
-    invocation: DockerBuildInvocation,
-    signal?: AbortSignal,
-  ) => Promise<Result<void>>
 }
 
 interface WorkspaceImageDefault {
@@ -134,8 +119,7 @@ async function buildWorkspaceUnlocked(input: BuildWorkspaceInput): Promise<Build
     throw new InterruptedError()
   }
 
-  const execute = input.executeDockerBuild ?? runDockerBuild
-  const buildResult = await execute({
+  const buildResult = await runDockerBuild({
     context: paths.buildContext,
     image: WORKSPACE_IMAGE,
     noCache: input.noCache === true,
@@ -317,49 +301,4 @@ function renderSupervisorConfiguration(): string {
     'stderr_logfile=/dev/null',
   ]
   return `${lines.join('\n')}\n`
-}
-
-async function runDockerBuild(
-  invocation: DockerBuildInvocation,
-  signal?: AbortSignal,
-): Promise<Result<void>> {
-  const build = spawn(
-    'docker',
-    [
-      'build',
-      ...(invocation.noCache ? ['--no-cache'] : []),
-      '--build-arg',
-      `USER_ID=${invocation.buildArgs.USER_ID}`,
-      '--build-arg',
-      `GROUP_ID=${invocation.buildArgs.GROUP_ID}`,
-      '--tag',
-      invocation.image,
-      '--file',
-      join(invocation.context, 'Dockerfile'),
-      invocation.context,
-    ],
-    { stdio: 'inherit' },
-  )
-  const interrupt = () => build.kill('SIGINT')
-  signal?.addEventListener('abort', interrupt, { once: true })
-
-  let spawnFailed = false
-  build.on('error', () => {
-    spawnFailed = true
-  })
-  const [exitCode] = (await once(build, 'close')) as [number | null]
-  signal?.removeEventListener('abort', interrupt)
-
-  if (signal?.aborted) {
-    throw new InterruptedError()
-  }
-  if (spawnFailed || exitCode !== 0) {
-    return failure({
-      kind: 'operational',
-      code: 'docker-build-failed',
-      observed: `Docker failed to build ${invocation.image}.`,
-      nextAction: 'Inspect the Docker output above; the prior Workspace image is unchanged.',
-    })
-  }
-  return success(undefined)
 }

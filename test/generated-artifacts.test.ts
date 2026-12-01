@@ -9,6 +9,7 @@ import { validateSupportedHost } from '../src/host.js'
 import { initializeProject } from '../src/project/index.js'
 import { success } from '../src/result.js'
 import { buildWorkspace } from '../src/workspace/build.js'
+import { runDockerBuild } from '../src/workspace/docker-build.js'
 
 vi.mock('../src/configuration/prompter.js', () => ({
   confirm: vi.fn(),
@@ -20,12 +21,17 @@ vi.mock('../src/host.js', async importOriginal => ({
   validateSupportedHost: vi.fn(),
 }))
 
+vi.mock('../src/workspace/docker-build.js', () => ({
+  runDockerBuild: vi.fn(),
+}))
+
 beforeEach(() => {
   vi.mocked(confirm).mockReset().mockResolvedValue(true)
   vi.mocked(editLocal)
     .mockReset()
     .mockImplementation(async configuration => configuration)
   vi.mocked(validateSupportedHost).mockReset().mockResolvedValue(success(undefined))
+  vi.mocked(runDockerBuild).mockReset().mockResolvedValue(success(undefined))
 })
 
 const fixtureDirectory = fileURLToPath(new URL('./fixtures/generated/', import.meta.url))
@@ -67,14 +73,12 @@ describe('generated Workspace and Sandbox artifacts', () => {
 
     let dockerfile = ''
     let entrypoint = ''
-    const workspace = await buildWorkspace({
-      devboxHome,
-      executeDockerBuild: async invocation => {
-        dockerfile = await readFile(join(invocation.context, 'Dockerfile'), 'utf8')
-        entrypoint = await readFile(join(invocation.context, 'entrypoint.sh'), 'utf8')
-        return success(undefined)
-      },
+    vi.mocked(runDockerBuild).mockImplementationOnce(async invocation => {
+      dockerfile = await readFile(join(invocation.context, 'Dockerfile'), 'utf8')
+      entrypoint = await readFile(join(invocation.context, 'entrypoint.sh'), 'utf8')
+      return success(undefined)
     })
+    const workspace = await buildWorkspace({ devboxHome })
 
     expect(workspace).toMatchObject({ ok: true })
     expect(dockerfile).toBe(await fixture('workspace-all-features.Dockerfile'))
