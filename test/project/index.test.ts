@@ -11,7 +11,7 @@ import {
   editLocal,
   selectNodeReplacement,
 } from '../../src/configuration/prompter.js'
-import { validateSupportedHost } from '../../src/host.js'
+import { runDirectHostCommand, runHostCommand, validateSupportedHost } from '../../src/host.js'
 import {
   configureGlobal,
   configureLocalProject,
@@ -32,6 +32,8 @@ vi.mock('../../src/configuration/prompter.js', () => ({
 vi.mock('../../src/host.js', async importOriginal => ({
   ...(await importOriginal<typeof Host>()),
   validateSupportedHost: vi.fn(),
+  runHostCommand: vi.fn(),
+  runDirectHostCommand: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -51,6 +53,8 @@ beforeEach(() => {
         : (globalConfiguration.node[0] ?? null),
     }))
   vi.mocked(validateSupportedHost).mockReset().mockResolvedValue(success(undefined))
+  vi.mocked(runHostCommand).mockReset().mockResolvedValue(undefined)
+  vi.mocked(runDirectHostCommand).mockReset().mockResolvedValue(undefined)
 })
 
 const temporaryDirectories: string[] = []
@@ -1020,22 +1024,26 @@ describe('Project removal', () => {
     ])
     const first = await createProjectState(firstRoot, devboxHome)
     const second = await createProjectState(secondRoot, devboxHome)
-    const commands: string[][] = []
+    vi.mocked(runDirectHostCommand).mockImplementation(async () => {
+      await expect(readFile(join(first.stateDirectory, 'compose.yaml'), 'utf8')).resolves.toContain(
+        'services:',
+      )
+      const registry = parse(await readFile(join(devboxHome, 'projects.yaml'), 'utf8'))
+      expect(registry.projects[firstRoot].identity).toBe(basename(first.stateDirectory))
+    })
 
     const result = await removeProject({
       root: firstRoot,
       devboxHome,
       yes: true,
-      environment: {
-        run: async (file, args) => {
-          commands.push([file, ...args])
-        },
-      },
     })
 
     expect(result).toEqual({ ok: true, value: { root: firstRoot, removed: true } })
-    expect(commands).toEqual([
-      ['docker', 'compose', '--file', join(first.stateDirectory, 'compose.yaml'), 'down'],
+    expect(runDirectHostCommand).toHaveBeenCalledWith('docker', [
+      'compose',
+      '--file',
+      join(first.stateDirectory, 'compose.yaml'),
+      'down',
     ])
     await expect(stat(first.stateDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(stat(second.stateDirectory)).resolves.toMatchObject({
@@ -1054,17 +1062,13 @@ describe('Project removal', () => {
     const devboxHome = join(sandbox, 'user-state', '.devbox')
     await mkdir(projectRoot)
     const project = await createProjectState(projectRoot, devboxHome)
+    vi.mocked(runDirectHostCommand).mockRejectedValueOnce(new Error('Docker Compose failed'))
 
     await expect(
       removeProject({
         root: projectRoot,
         devboxHome,
         yes: true,
-        environment: {
-          run: async () => {
-            throw new Error('Docker Compose failed')
-          },
-        },
       }),
     ).rejects.toThrow('Docker Compose failed')
 
@@ -1076,4 +1080,70 @@ describe('Project removal', () => {
     }
     expect(registry.projects[projectRoot]!.identity).toBe(basename(project.stateDirectory))
   })
+
+  it('keeps all Project state when removal confirmation is refused', async () => {
+    const sandbox = await temporaryDirectory()
+    const root = join(sandbox, 'project')
+    const devboxHome = join(sandbox, 'user-state', '.devbox')
+    await mkdir(root)
+    const project = await createProjectState(root, devboxHome)
+    const paths = [
+      join(devboxHome, 'config.yaml'),
+      join(devboxHome, 'projects.yaml'),
+      join(project.stateDirectory, 'config.yaml'),
+      join(project.stateDirectory, 'compose.yaml'),
+    ]
+    const before = await Promise.all(paths.map(path => readFile(path, 'utf8')))
+    const confirmRemoval = vi.fn(async () => false)
+
+    expect(await removeProject({ root, devboxHome, confirm: confirmRemoval })).toEqual({
+      ok: true,
+      value: { root, removed: false },
+    })
+    expect(confirmRemoval).toHaveBeenCalledWith(
+      `Remove Project ${root}, its Sandbox, and Devbox state?`,
+    )
+    expect(runHostCommand).not.toHaveBeenCalled()
+    expect(runDirectHostCommand).not.toHaveBeenCalled()
+    expect(await Promise.all(paths.map(path => readFile(path, 'utf8')))).toEqual(before)
+  })
+
+  it.each(['Global', 'Project'] as const)(
+    'refuses removal while the %s lock is busy without confirmation or side effects',
+    async scope => {
+      const sandbox = await temporaryDirectory()
+      const root = join(sandbox, 'project')
+      const devboxHome = join(sandbox, 'user-state', '.devbox')
+      await mkdir(root)
+      const project = await createProjectState(root, devboxHome)
+      const paths = [
+        join(devboxHome, 'config.yaml'),
+        join(devboxHome, 'projects.yaml'),
+        join(project.stateDirectory, 'config.yaml'),
+        join(project.stateDirectory, 'compose.yaml'),
+      ]
+      const before = await Promise.all(paths.map(path => readFile(path, 'utf8')))
+      const confirmRemoval = vi.fn(async () => true)
+
+      const held = await withStateLocks(
+        {
+          devboxHome,
+          global: scope === 'Global',
+          projectRoots: scope === 'Project' ? [root] : [],
+        },
+        async () => {
+          expect(await removeProject({ root, devboxHome, confirm: confirmRemoval })).toMatchObject({
+            ok: false,
+            error: { code: 'command-lock-busy' },
+          })
+          expect(confirmRemoval).not.toHaveBeenCalled()
+          expect(runHostCommand).not.toHaveBeenCalled()
+          expect(runDirectHostCommand).not.toHaveBeenCalled()
+          expect(await Promise.all(paths.map(path => readFile(path, 'utf8')))).toEqual(before)
+          return success(undefined)
+        },
+      )
+      expect(held).toEqual(success(undefined))
+    },
+  )
 })

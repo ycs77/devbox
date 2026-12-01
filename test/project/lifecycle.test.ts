@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { confirm, editGlobal, editLocal } from '../../src/configuration/prompter.js'
-import { validateSupportedHost } from '../../src/host.js'
+import {
+  HostCommandError,
+  runHostCommand,
+  runDirectHostCommand,
+  validateSupportedHost,
+} from '../../src/host.js'
 import { initializeProject, runSandboxLifecycle, runSandboxShell } from '../../src/project/index.js'
 import { success } from '../../src/result.js'
 import { withStateLocks } from '../../src/state-lock/index.js'
@@ -18,6 +23,8 @@ vi.mock('../../src/configuration/prompter.js', () => ({
 vi.mock('../../src/host.js', async importOriginal => ({
   ...(await importOriginal<typeof Host>()),
   validateSupportedHost: vi.fn(),
+  runHostCommand: vi.fn(),
+  runDirectHostCommand: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -29,6 +36,8 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async configuration => configuration)
   vi.mocked(validateSupportedHost).mockReset().mockResolvedValue(success(undefined))
+  vi.mocked(runHostCommand).mockReset().mockResolvedValue(undefined)
+  vi.mocked(runDirectHostCommand).mockReset().mockResolvedValue(undefined)
 })
 
 const temporaryDirectories: string[] = []
@@ -88,23 +97,18 @@ describe('Sandbox shell sessions', () => {
 
     const firstEntered = deferred()
     const releaseFirst = deferred()
-    const invocations: Array<{ readonly file: string; readonly args: readonly string[] }> = []
-    const environment = {
-      run: async (file: string, args: readonly string[]) => {
-        invocations.push({ file, args })
-      },
-      runDirect: async (file: string, args: readonly string[]) => {
-        invocations.push({ file, args })
-        if (invocations.length === 1) {
-          firstEntered.resolve()
-          await releaseFirst.promise
-        }
-      },
-    }
+    const invocations: { readonly file: string; readonly args: readonly string[] }[] = []
+    vi.mocked(runDirectHostCommand).mockImplementation(async (file, args) => {
+      invocations.push({ file, args })
+      if (invocations.length === 1) {
+        firstEntered.resolve()
+        await releaseFirst.promise
+      }
+    })
 
-    const first = runSandboxShell({ root, devboxHome, environment })
+    const first = runSandboxShell({ root, devboxHome })
     await firstEntered.promise
-    const second = await runSandboxShell({ root, devboxHome, environment })
+    const second = await runSandboxShell({ root, devboxHome })
 
     expect(second).toEqual(success(undefined))
     releaseFirst.resolve()
@@ -119,6 +123,7 @@ describe('Sandbox shell sessions', () => {
         args: ['compose', '--file', composePath, 'exec', '--user', 'devbox', 'devbox', 'bash'],
       },
     ])
+    expect(runHostCommand).not.toHaveBeenCalled()
   })
 
   it('starts a shell session while a Project command marker is occupied', async () => {
@@ -140,10 +145,6 @@ describe('Sandbox shell sessions', () => {
     const result = await runSandboxShell({
       root,
       devboxHome,
-      environment: {
-        run: async () => undefined,
-        runDirect: async () => undefined,
-      },
     })
 
     expect(result).toEqual(success(undefined))
@@ -167,19 +168,17 @@ describe('Sandbox lifecycle commands', () => {
       'version: 1\nnode: ["24"]\nagent: [codex]\nagent_notifications: false\n',
     )
     await writeFile(join(stateDirectory, 'config.yaml'), 'invalid Local YAML: [')
-    const invocations: Array<{ readonly file: string; readonly args: readonly string[] }> = []
+    const invocations: { readonly file: string; readonly args: readonly string[] }[] = []
+    vi.mocked(runHostCommand).mockImplementation(async (file, args) => {
+      invocations.push({ file, args })
+    })
+    vi.mocked(runDirectHostCommand).mockImplementation(async (file, args) => {
+      invocations.push({ file, args })
+    })
 
     const result = await runSandboxLifecycle('up', {
       root,
       devboxHome,
-      environment: {
-        run: async (file, args) => {
-          invocations.push({ file, args })
-        },
-        runDirect: async (file, args) => {
-          invocations.push({ file, args })
-        },
-      },
     })
 
     expect(result).toEqual(success(undefined))
@@ -204,16 +203,10 @@ describe('Sandbox lifecycle commands', () => {
       } else {
         await writeFile(composePath, 'volumes: [')
       }
-      const invocations: string[] = []
 
       const result = await runSandboxLifecycle('up', {
         root,
         devboxHome,
-        environment: {
-          run: async file => {
-            invocations.push(file)
-          },
-        },
       })
 
       expect(result).toMatchObject({
@@ -223,7 +216,8 @@ describe('Sandbox lifecycle commands', () => {
           nextAction: expect.stringContaining('devbox config'),
         },
       })
-      expect(invocations).toEqual([])
+      expect(runHostCommand).not.toHaveBeenCalled()
+      expect(runDirectHostCommand).not.toHaveBeenCalled()
     },
   )
 
@@ -235,21 +229,19 @@ describe('Sandbox lifecycle commands', () => {
     const { stateDirectory } = await createProjectState(root, devboxHome)
     const composePath = join(stateDirectory, 'compose.yaml')
     const missingImage = new Error('pull access denied for devbox-workspace')
-    const invocations: Array<{ readonly file: string; readonly args: readonly string[] }> = []
+    const invocations: { readonly file: string; readonly args: readonly string[] }[] = []
+    vi.mocked(runHostCommand).mockImplementation(async (file, args) => {
+      invocations.push({ file, args })
+    })
+    vi.mocked(runDirectHostCommand).mockImplementation(async (file, args) => {
+      invocations.push({ file, args })
+      throw missingImage
+    })
 
     await expect(
       runSandboxLifecycle('up', {
         root,
         devboxHome,
-        environment: {
-          run: async (file, args) => {
-            invocations.push({ file, args })
-          },
-          runDirect: async (file, args) => {
-            invocations.push({ file, args })
-            throw missingImage
-          },
-        },
       }),
     ).rejects.toBe(missingImage)
     expect(invocations).toEqual([
@@ -272,26 +264,59 @@ describe('Sandbox lifecycle commands', () => {
       const composePath = join(stateDirectory, 'compose.yaml')
       const retainedCompose = `${await readFile(composePath, 'utf8')}# retained lifecycle definition\n`
       await writeFile(composePath, retainedCompose)
-      const invocations: Array<{ readonly file: string; readonly args: readonly string[] }> = []
 
       const result = await runSandboxLifecycle(command, {
         root,
         devboxHome,
-        environment: {
-          run: async (file, args) => {
-            invocations.push({ file, args })
-          },
-          runDirect: async (file, args) => {
-            invocations.push({ file, args })
-          },
-        },
       })
 
       expect(result).toEqual(success(undefined))
       await expect(readFile(composePath, 'utf8')).resolves.toBe(retainedCompose)
-      expect(invocations).toEqual([
-        { file: 'docker', args: ['compose', '--file', composePath, ...operation] },
+      expect(runHostCommand).not.toHaveBeenCalled()
+      expect(vi.mocked(runDirectHostCommand).mock.calls).toEqual([
+        ['docker', ['compose', '--file', composePath, ...operation]],
       ])
+    },
+  )
+
+  it.each(['up', 'down', 'stop'] as const)(
+    '%s refuses a busy Project without invoking Docker',
+    async command => {
+      const sandbox = await temporaryDirectory()
+      const root = join(sandbox, 'project')
+      const devboxHome = join(sandbox, 'user-state', '.devbox')
+      await mkdir(root)
+      await createProjectState(root, devboxHome)
+
+      const held = await withStateLocks(
+        { devboxHome, global: false, projectRoots: [root] },
+        async () => {
+          expect(await runSandboxLifecycle(command, { root, devboxHome })).toMatchObject({
+            ok: false,
+            error: { code: 'command-lock-busy' },
+          })
+          expect(runHostCommand).not.toHaveBeenCalled()
+          expect(runDirectHostCommand).not.toHaveBeenCalled()
+          return success(undefined)
+        },
+      )
+      expect(held).toEqual(success(undefined))
+    },
+  )
+
+  it.each(['up', 'down', 'stop'] as const)(
+    '%s releases its Project lock after Compose fails',
+    async command => {
+      const sandbox = await temporaryDirectory()
+      const root = join(sandbox, 'project')
+      const devboxHome = join(sandbox, 'user-state', '.devbox')
+      await mkdir(root)
+      await createProjectState(root, devboxHome)
+      const failed = new HostCommandError('docker', ['compose', command], 23)
+      vi.mocked(runDirectHostCommand).mockRejectedValueOnce(failed)
+
+      await expect(runSandboxLifecycle(command, { root, devboxHome })).rejects.toBe(failed)
+      expect(await runSandboxLifecycle(command, { root, devboxHome })).toEqual(success(undefined))
     },
   )
 })
