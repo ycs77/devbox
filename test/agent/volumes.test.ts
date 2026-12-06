@@ -31,20 +31,9 @@ describe('ensureSharedAgentVolumes', () => {
     )
     expect(result).toEqual({ ok: true, value: undefined })
 
-    expect(run).toHaveBeenCalledTimes(2)
-    expect(run).toHaveBeenCalledWith('docker', [
-      'volume',
-      'create',
-      '--driver',
-      'local',
-      'devbox-claude',
-    ])
-    expect(run).toHaveBeenCalledWith('docker', [
-      'volume',
-      'create',
-      '--driver',
-      'local',
-      'devbox-omp',
+    expect(run.mock.calls.map(([file, args]) => [file, args])).toEqual([
+      ['docker', ['volume', 'create', '--driver', 'local', 'devbox-claude']],
+      ['docker', ['volume', 'create', '--driver', 'local', 'devbox-omp']],
     ])
   })
 

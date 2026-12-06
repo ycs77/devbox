@@ -114,7 +114,7 @@ async function initializeProjectUnlocked(
     throw new InterruptedError()
   }
 
-  const hostCheck = await validateSupportedHost()
+  const hostCheck = await validateSupportedHost(options.signal)
   if (!hostCheck.ok) {
     return hostCheck
   }
@@ -214,6 +214,9 @@ async function initializeProjectUnlocked(
   const nextRegistry: ProjectRegistry = {
     version: 1,
     projects: { ...registry.projects, [projectRoot]: { identity, name } },
+  }
+  if (options.signal?.aborted) {
+    throw new InterruptedError()
   }
   const written = await publication.publish({
     globalConfiguration,
@@ -522,12 +525,15 @@ async function removeProjectUnlocked(
     throw new InterruptedError()
   }
   const stateDirectory = projectStateDirectory(registration.identity, paths.home)
-  await runDirectHostCommand('docker', [
-    'compose',
-    '--file',
-    join(stateDirectory, 'compose.yaml'),
-    'down',
-  ])
+  await runDirectHostCommand(
+    'docker',
+    ['compose', '--file', join(stateDirectory, 'compose.yaml'), 'down'],
+    input.signal,
+  )
+  // Local removal and registry publication form one non-cancellable consistency section.
+  if (input.signal?.aborted) {
+    throw new InterruptedError()
+  }
   try {
     await rm(stateDirectory, { recursive: true, force: true })
   } catch {
@@ -611,7 +617,7 @@ async function runSandboxCommandUnlocked(
         nextAction: 'Run devbox config to publish the Sandbox definition, then retry devbox up.',
       })
     }
-    const volumes = await ensureSharedAgentVolumes(composeState.value)
+    const volumes = await ensureSharedAgentVolumes(composeState.value, input.signal)
     if (!volumes.ok) {
       return volumes
     }
@@ -622,7 +628,16 @@ async function runSandboxCommandUnlocked(
       : command === 'sh'
         ? ['exec', '--user', 'devbox', 'devbox', 'bash']
         : [command]
-  await runDirectHostCommand('docker', ['compose', '--file', composePath, ...operation])
+  if (input.signal?.aborted) {
+    throw new InterruptedError()
+  }
+  const args = ['compose', '--file', composePath, ...operation]
+  // Once attached, Docker and the container shell own terminal interrupts.
+  if (command === 'sh') {
+    await runDirectHostCommand('docker', args)
+  } else {
+    await runDirectHostCommand('docker', args, input.signal)
+  }
   return success(undefined)
 }
 

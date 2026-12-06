@@ -1,8 +1,11 @@
 import { parse } from 'yaml'
 import { runHostCommand } from '../host.js'
-import { failure, success, type Result } from '../result.js'
+import { failure, InterruptedError, success, type Result } from '../result.js'
 
-export async function ensureSharedAgentVolumes(composeSource: string): Promise<Result<void>> {
+export async function ensureSharedAgentVolumes(
+  composeSource: string,
+  signal?: AbortSignal,
+): Promise<Result<void>> {
   const volumeNames = new Set<string>()
   try {
     const definition: unknown = parse(composeSource)
@@ -41,7 +44,10 @@ export async function ensureSharedAgentVolumes(composeSource: string): Promise<R
   }
 
   for (const volumeName of volumeNames) {
-    await runHostCommand('docker', ['volume', 'create', '--driver', 'local', volumeName])
+    if (signal?.aborted) {
+      throw new InterruptedError()
+    }
+    await runHostCommand('docker', ['volume', 'create', '--driver', 'local', volumeName], signal)
   }
   return success(undefined)
 }

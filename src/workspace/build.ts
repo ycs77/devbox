@@ -119,12 +119,15 @@ async function buildWorkspaceUnlocked(input: BuildWorkspaceInput): Promise<Build
     throw new InterruptedError()
   }
 
-  const buildResult = await runDockerBuild({
-    context: paths.buildContext,
-    image: WORKSPACE_IMAGE,
-    noCache: input.noCache === true,
-    buildArgs: hostIdentity.value,
-  })
+  const buildResult = await runDockerBuild(
+    {
+      context: paths.buildContext,
+      image: WORKSPACE_IMAGE,
+      noCache: input.noCache === true,
+      buildArgs: hostIdentity.value,
+    },
+    input.signal,
+  )
   if (!buildResult.ok) {
     return buildResult
   }

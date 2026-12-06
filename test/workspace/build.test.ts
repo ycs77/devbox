@@ -198,15 +198,13 @@ describe('buildWorkspace', () => {
       ok: true,
       value: { image: WORKSPACE_IMAGE },
     })
-    expect(vi.mocked(runDockerBuild).mock.calls).toEqual([
-      [
-        {
-          context: join(devboxHome, 'build'),
-          image: WORKSPACE_IMAGE,
-          noCache: false,
-          buildArgs: { USER_ID: '1000', GROUP_ID: '1000' },
-        },
-      ],
+    expect(vi.mocked(runDockerBuild).mock.calls.map(([invocation]) => invocation)).toEqual([
+      {
+        context: join(devboxHome, 'build'),
+        image: WORKSPACE_IMAGE,
+        noCache: false,
+        buildArgs: { USER_ID: '1000', GROUP_ID: '1000' },
+      },
     ])
     expect(await readFile(blockedAsset, 'utf8')).toBe(gitconfig)
   })

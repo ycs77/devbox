@@ -97,6 +97,22 @@ afterEach(async () => {
 })
 
 describe('initializeProject', () => {
+  it('does not publish when cancellation arrives with confirmation', async () => {
+    const sandbox = await temporaryDirectory()
+    const root = join(sandbox, 'project')
+    const devboxHome = join(sandbox, 'home')
+    await mkdir(root)
+    const controller = new AbortController()
+    vi.mocked(confirm).mockImplementationOnce(async () => {
+      controller.abort()
+      return true
+    })
+    await expect(
+      initializeProject({ root, devboxHome, signal: controller.signal }),
+    ).rejects.toBeInstanceOf(InterruptedError)
+    await expect(stat(devboxHome)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('does not write Global, Local, registry, or Claude state before confirmation', async () => {
     const sandbox = await temporaryDirectory()
     const projectRoot = join(sandbox, 'project')
@@ -1013,6 +1029,32 @@ describe('configuration boundaries', () => {
 })
 
 describe('Project removal', () => {
+  it('preserves state and registry when cancellation arrives as Compose finishes', async () => {
+    const sandbox = await temporaryDirectory()
+    const root = join(sandbox, 'project')
+    const devboxHome = join(sandbox, 'home')
+    await mkdir(root)
+    const project = await createProjectState(root, devboxHome)
+    const paths = [
+      join(devboxHome, 'projects.yaml'),
+      join(project.stateDirectory, 'config.yaml'),
+      join(project.stateDirectory, 'compose.yaml'),
+    ]
+    const before = await Promise.all(paths.map(path => readFile(path, 'utf8')))
+    const controller = new AbortController()
+    vi.mocked(runDirectHostCommand).mockImplementationOnce(async () => {
+      controller.abort()
+    })
+    await expect(
+      removeProject({ root, devboxHome, yes: true, signal: controller.signal }),
+    ).rejects.toBeInstanceOf(InterruptedError)
+    expect(await Promise.all(paths.map(path => readFile(path, 'utf8')))).toEqual(before)
+    expect(await removeProject({ root, devboxHome, yes: true })).toMatchObject({
+      ok: true,
+      value: { removed: true },
+    })
+  })
+
   it('tears down the current Project Sandbox before removing its state', async () => {
     const sandbox = await temporaryDirectory()
     const firstRoot = join(sandbox, 'a-b', 'c')
@@ -1039,11 +1081,8 @@ describe('Project removal', () => {
     })
 
     expect(result).toEqual({ ok: true, value: { root: firstRoot, removed: true } })
-    expect(runDirectHostCommand).toHaveBeenCalledWith('docker', [
-      'compose',
-      '--file',
-      join(first.stateDirectory, 'compose.yaml'),
-      'down',
+    expect(vi.mocked(runDirectHostCommand).mock.calls.map(([file, args]) => [file, args])).toEqual([
+      ['docker', ['compose', '--file', join(first.stateDirectory, 'compose.yaml'), 'down']],
     ])
     await expect(stat(first.stateDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
     await expect(stat(second.stateDirectory)).resolves.toMatchObject({
