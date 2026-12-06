@@ -37,7 +37,7 @@ Treat a dispatched task as done only after the tab posts its actual report—Her
 
 ### Product brief
 
-`docs/brief/` holds the developer's product intent; its goals bind every plan and change, while examples and open details are settled in ADRs and code. Read it before planning, and edit `docs/brief/` only with explicit permission. See `docs/agents/product-brief.md`.
+`docs/brief/` holds the developer's product intent; its goals bind every plan and change, while examples and open details are settled in ADRs and code. Read it before planning, implementing, or writing tests, and edit `docs/brief/` only with explicit permission. See `docs/agents/product-brief.md`.
 
 ### Issue tracker
 
@@ -52,7 +52,3 @@ Use the default canonical labels: `needs-triage`, `needs-info`, `ready-for-agent
 This is a single-context repo using root `GLOSSARY.md` and `docs/adr/`. See `docs/agents/domain.md`.
 
 ADRs must not include issue/PR numbers, external tracking links, task/slice or phase identifiers, or execution progress.
-
-### Writing tests
-
-When adding or changing tests, follow `docs/agents/writing-tests.md` for behaviour-first test selection, seam choice, failure-case priority, mocking, isolation, and verification.
