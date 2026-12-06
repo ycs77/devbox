@@ -11,7 +11,7 @@ import {
   validateSupportedHost,
 } from '../../src/host.js'
 import { initializeProject, runSandboxLifecycle, runSandboxShell } from '../../src/project/index.js'
-import { success } from '../../src/result.js'
+import { InterruptedError, success } from '../../src/result.js'
 import { withStateLocks } from '../../src/state-lock/index.js'
 
 vi.mock('../../src/configuration/prompter.js', () => ({
@@ -154,6 +154,31 @@ describe('Sandbox shell sessions', () => {
 })
 
 describe('Sandbox lifecycle commands', () => {
+  it('does not provision remaining volumes or start Compose after cancellation', async () => {
+    const sandbox = await temporaryDirectory()
+    const root = join(sandbox, 'project')
+    const devboxHome = join(sandbox, 'home')
+    await mkdir(root)
+    const { stateDirectory } = await createProjectState(root, devboxHome)
+    const composePath = join(stateDirectory, 'compose.yaml')
+    await writeFile(
+      composePath,
+      'volumes:\n  first:\n    external: true\n  second:\n    external: true\n',
+    )
+    const controller = new AbortController()
+    vi.mocked(runHostCommand).mockImplementationOnce(async () => {
+      controller.abort()
+    })
+    await expect(
+      runSandboxLifecycle('up', { root, devboxHome, signal: controller.signal }),
+    ).rejects.toBeInstanceOf(InterruptedError)
+    expect(vi.mocked(runHostCommand).mock.calls.map(([, args]) => args)).toEqual([
+      ['volume', 'create', '--driver', 'local', 'first'],
+    ])
+    expect(runDirectHostCommand).not.toHaveBeenCalled()
+    expect(await runSandboxLifecycle('down', { root, devboxHome })).toEqual(success(undefined))
+  })
+
   it('provisions retained Compose volumes even after Global Agents change manually', async () => {
     const sandbox = await temporaryDirectory()
     const root = join(sandbox, 'project')
@@ -290,9 +315,9 @@ describe('Sandbox lifecycle commands', () => {
       expect(result).toEqual(success(undefined))
       await expect(readFile(composePath, 'utf8')).resolves.toBe(retainedCompose)
       expect(runHostCommand).not.toHaveBeenCalled()
-      expect(vi.mocked(runDirectHostCommand).mock.calls).toEqual([
-        ['docker', ['compose', '--file', composePath, ...operation]],
-      ])
+      expect(
+        vi.mocked(runDirectHostCommand).mock.calls.map(([file, args]) => [file, args]),
+      ).toEqual([['docker', ['compose', '--file', composePath, ...operation]]])
     },
   )
 

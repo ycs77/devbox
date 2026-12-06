@@ -196,10 +196,17 @@ async function main(): Promise<number> {
 
   try {
     cli.parse(process.argv, { run: false })
+    if (cli.matchedCommandName === 'sh') {
+      process.off('SIGINT', interrupt)
+      process.on('SIGINT', interrupt)
+    }
     const result = (await cli.runMatchedCommand()) as CliResult | undefined
     return result === undefined ? 0 : present(result)
   } catch (error) {
-    if (error instanceof InterruptedError || abortController.signal.aborted) {
+    if (
+      error instanceof InterruptedError ||
+      (cli.matchedCommandName !== 'sh' && abortController.signal.aborted)
+    ) {
       process.stderr.write('Devbox command interrupted.\n')
       return 130
     }

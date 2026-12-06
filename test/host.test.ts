@@ -15,7 +15,7 @@ const processes = vi.hoisted(() => ({
         file: string,
         args: readonly string[],
         callback: (error: Error | null, stdout: string, stderr: string) => void,
-      ) => void
+      ) => ChildProcess
     >(),
   spawn: vi.fn(),
 }))
@@ -24,10 +24,11 @@ vi.mock('node:child_process', async importOriginal => ({
   ...(await importOriginal<typeof ChildProcesses>()),
   ...processes,
 }))
+const actualProcesses = await vi.importActual<typeof ChildProcesses>('node:child_process')
 
 beforeEach(() => {
   processes.execFile.mockReset().mockImplementation((_file, _args, callback) => {
-    callback(null, '', '')
+    return actualProcesses.execFile(process.execPath, ['-e', ''], callback)
   })
   vi.mocked(spawn).mockReset()
 })
@@ -41,7 +42,11 @@ describe('validateSupportedHost', () => {
     async (name, failureAt) => {
       let calls = 0
       processes.execFile.mockImplementation((_file, _args, callback) => {
-        callback(++calls === failureAt ? new Error('not found') : null, '', '')
+        return actualProcesses.execFile(
+          process.execPath,
+          ['-e', ++calls === failureAt ? 'process.exit(1)' : ''],
+          callback,
+        )
       })
 
       expect(await validateSupportedHost()).toMatchObject({
@@ -71,13 +76,10 @@ describe('validateSupportedHost', () => {
 describe('buffered host commands', () => {
   it('preserves the command exit code and captured Docker diagnostic', async () => {
     processes.execFile.mockImplementation((_file, _args, callback) => {
-      callback(
-        Object.assign(new Error('Command failed'), {
-          code: 17,
-          stderr: 'Docker volume creation denied.\n',
-        }),
-        '',
-        '',
+      return actualProcesses.execFile(
+        process.execPath,
+        ['-e', "process.stderr.write('Docker volume creation denied.\\n'); process.exit(17)"],
+        callback,
       )
     })
 

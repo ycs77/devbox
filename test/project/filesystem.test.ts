@@ -1,5 +1,5 @@
 import type * as Host from '../../src/host.js'
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fs, vol } from 'memfs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -9,14 +9,16 @@ import {
   editLocal,
   selectNodeReplacement,
 } from '../../src/configuration/prompter.js'
-import { validateSupportedHost } from '../../src/host.js'
+import { runDirectHostCommand, validateSupportedHost } from '../../src/host.js'
 import {
   configureGlobal,
   configureLocalProject,
   initializeProject,
+  removeProject,
+  runSandboxShell,
 } from '../../src/project/index.js'
 import { projectStateDirectory, sandboxIdentity } from '../../src/project/registry.js'
-import { success } from '../../src/result.js'
+import { InterruptedError, success } from '../../src/result.js'
 
 vi.mock('node:fs/promises', async () => {
   // The mock factory runs before static imports, so memfs must load inside it.
@@ -26,6 +28,7 @@ vi.mock('node:fs/promises', async () => {
     readFile: vi.fn(fs.promises.readFile),
     rename: vi.fn(fs.promises.rename),
     writeFile: vi.fn(fs.promises.writeFile),
+    rm: vi.fn(fs.promises.rm),
   }
 })
 
@@ -39,6 +42,7 @@ vi.mock('../../src/configuration/prompter.js', () => ({
 vi.mock('../../src/host.js', async importOriginal => ({
   ...(await importOriginal<typeof Host>()),
   validateSupportedHost: vi.fn(),
+  runDirectHostCommand: vi.fn(),
 }))
 
 beforeEach(() => {
@@ -51,6 +55,7 @@ beforeEach(() => {
     .mockReset()
     .mockImplementation(async configuration => configuration)
   vi.mocked(validateSupportedHost).mockReset().mockResolvedValue(success(undefined))
+  vi.mocked(runDirectHostCommand).mockReset().mockResolvedValue(undefined)
 })
 
 const projectRoot = '/workspace/project'
@@ -58,12 +63,14 @@ const devboxHome = '/workspace/user-state/.devbox'
 const memfsReadFile = fs.promises.readFile.bind(fs.promises) as typeof readFile
 const memfsRename = fs.promises.rename.bind(fs.promises) as typeof rename
 const memfsWriteFile = fs.promises.writeFile.bind(fs.promises) as typeof writeFile
+const memfsRm = fs.promises.rm.bind(fs.promises) as typeof rm
 
 beforeEach(() => {
   vol.reset()
   vi.mocked(readFile).mockReset().mockImplementation(memfsReadFile)
   vi.mocked(rename).mockReset().mockImplementation(memfsRename)
   vi.mocked(writeFile).mockReset().mockImplementation(memfsWriteFile)
+  vi.mocked(rm).mockReset().mockImplementation(memfsRm)
 })
 
 async function createProjectState(): Promise<{
@@ -86,6 +93,51 @@ async function createProjectState(): Promise<{
 }
 
 describe('Project filesystem failures', () => {
+  it('does not start a shell cancelled during registry lookup', async () => {
+    await createProjectState()
+    const controller = new AbortController()
+    vi.mocked(readFile).mockImplementation(async (...args) => {
+      const content = await memfsReadFile(...args)
+      if (args[0] === join(devboxHome, 'projects.yaml')) controller.abort()
+      return content
+    })
+    await expect(
+      runSandboxShell({ root: projectRoot, devboxHome, signal: controller.signal }),
+    ).rejects.toBeInstanceOf(InterruptedError)
+    expect(runDirectHostCommand).not.toHaveBeenCalled()
+  })
+
+  it('finishes publication when cancellation arrives after publication starts', async () => {
+    await mkdir(projectRoot, { recursive: true })
+    const controller = new AbortController()
+    vi.mocked(rename).mockImplementation(async (...args) => {
+      controller.abort()
+      await memfsRename(...args)
+    })
+    expect(
+      await initializeProject({ root: projectRoot, devboxHome, signal: controller.signal }),
+    ).toMatchObject({ ok: true, value: { created: true } })
+    expect(await readFile(join(devboxHome, 'projects.yaml'), 'utf8')).toContain(projectRoot)
+    expect(
+      await readFile(join(devboxHome, 'projects', 'workspace-project', 'compose.yaml'), 'utf8'),
+    ).toContain('services:')
+  })
+
+  it('finishes registry removal when cancellation arrives inside local deletion', async () => {
+    await createProjectState()
+    const controller = new AbortController()
+    const stateDirectory = projectStateDirectory(sandboxIdentity(projectRoot), devboxHome)
+    vi.mocked(rm).mockImplementation(async (...args) => {
+      if (args[0] === stateDirectory) controller.abort()
+      await memfsRm(...args)
+    })
+    expect(
+      await removeProject({ root: projectRoot, devboxHome, yes: true, signal: controller.signal }),
+    ).toMatchObject({ ok: true, value: { removed: true } })
+    await expect(stat(stateDirectory)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(devboxHome, 'projects.yaml'), 'utf8')).not.toContain(projectRoot)
+  })
+
   it('does not retain partial registration when initial publication fails', async () => {
     await mkdir(projectRoot, { recursive: true })
     vi.mocked(confirm).mockImplementationOnce(async () => {

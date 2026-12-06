@@ -16,6 +16,9 @@ export async function runDockerBuild(
   invocation: DockerBuildInvocation,
   signal?: AbortSignal,
 ): Promise<Result<void>> {
+  if (signal?.aborted) {
+    throw new InterruptedError()
+  }
   const build = spawn(
     'docker',
     [

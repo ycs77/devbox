@@ -1,6 +1,10 @@
 # Keep the initial CLI explicit and human-oriented
 
-ADR-0049 supersedes this ADR's command surface, configuration scope switch, initialization flow, and lifecycle delegation. The current public command surface is `init`, `config`, `build`, `rm`, `up`, `down`, `stop`, and `sh`; `config` interactively selects Global or current-Project scope, and there are no `config -g`, `update`, `sync`, `exec`, or `logs` commands. ADR-0045 retains the current command-lock model, while this ADR's `Result` and CLI-presentation conventions remain current where the implementation uses them.
+ADR-0049 supersedes this ADR's command surface, configuration scope switch, initialization flow, and lifecycle delegation. The current public command surface is `init`, `config`, `build`, `rm`, `up`, `down`, `stop`, and `sh`; `config` interactively selects Global or current-Project scope, and there are no `config -g`, `update`, `sync`, `exec`, or `logs` commands. ADR-0045 retains the current command-lock model, while this ADR's `Result` and CLI-presentation conventions remain current where the implementation uses them. Current cancellation semantics live under "Current cancellation contract" below (superseding the historical cancellation paragraph); Sandbox shell interruption semantics live in ADR-0053.
+
+## Current cancellation contract
+
+For non-shell commands, the first `SIGINT` starts forward-only cancellation: Devbox forwards `SIGINT` unconditionally to any active direct child, waits for it to close before releasing command locks, skips subsequent steps, and exits `130` on cancellation rather than treating a cancelled child's exit `0` as success. Forwarding unconditionally accepts possible duplicate `SIGINT` delivery in interactive terminals so host-process handling stays minimal while still supporting external `SIGINT` to the Devbox PID. Devbox deliberately omits timeout or `SIGTERM`/`SIGKILL` escalation; a second `Ctrl-C` falls back to default process termination as an escape hatch, with the residual-marker trade-off accepted in ADR-0045. Cancellation never rolls back completed Docker side effects, and once a local consistency section (publication or Project state and registry removal) begins, Devbox inserts no internal cancellation points and does not retroactively rewrite a committed success into `130`.
 
 ## Superseded historical command details
 
