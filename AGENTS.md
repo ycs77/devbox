@@ -24,12 +24,12 @@ Beyond `pnpm check`:
 
 ## AI team
 
-Each role runs in its namesake Herdr tab:
+When using a multi-tab Herdr team, roles run in their namesake tabs as needed:
 
-- **orchestrator**: Dispatch tasks across tabs and schedule review fixes at integration checkpoints.
-- **plan**: Clarify scope and tradeoffs with the user; produce specs and tasks.
-- **build**: Sole writer. Implement specs, pass `pnpm check`, commit, and report the hash to **orchestrator**.
-- **review**: Read-only. Audit the specified revision against the spec and report findings to **orchestrator**.
+- **orchestrator**: Coordinate tasks across active tabs and report back to the user.
+- **plan**: Clarify scope and tradeoffs, produce plans or specs, and edit design or domain docs when asked.
+- **build**: Primary code writer. Implement approved changes and run the required verification.
+- **review**: Read-only auditor. Review the requested scope—plans, uncommitted changes, commits, or docs—and report findings.
 
 Treat a dispatched task as done only after the tab posts its actual report—Herdr `idle` status can appear while the tab's background subagents are still running.
 
