@@ -1,7 +1,12 @@
 import type * as ChildProcesses from 'node:child_process'
 import { ChildProcess, execFile, spawn } from 'node:child_process'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { runDirectHostCommand, HostCommandError, validateSupportedHost } from '../src/host.js'
+import {
+  runHostCommand,
+  runDirectHostCommand,
+  HostCommandError,
+  validateSupportedHost,
+} from '../src/host.js'
 
 const processes = vi.hoisted(() => ({
   execFile:
@@ -63,6 +68,29 @@ describe('validateSupportedHost', () => {
   })
 })
 
+describe('buffered host commands', () => {
+  it('preserves the command exit code and captured Docker diagnostic', async () => {
+    processes.execFile.mockImplementation((_file, _args, callback) => {
+      callback(
+        Object.assign(new Error('Command failed'), {
+          code: 17,
+          stderr: 'Docker volume creation denied.\n',
+        }),
+        '',
+        '',
+      )
+    })
+
+    await expect(
+      runHostCommand('docker', ['volume', 'create', 'devbox-claude']),
+    ).rejects.toMatchObject({
+      name: 'HostCommandError',
+      exitCode: 17,
+      diagnostic: 'Docker volume creation denied.',
+    })
+  })
+})
+
 describe('direct host commands', () => {
   it('resolves on exit zero with inherited stdio', async () => {
     const child = new ChildProcess()
@@ -86,5 +114,19 @@ describe('direct host commands', () => {
       message: 'docker compose down exited with status 17.',
     })
     expect(spawn).toHaveBeenCalledWith('docker', ['compose', 'down'], { stdio: 'inherit' })
+  })
+
+  it('reports a missing executable as a command failure with a diagnostic', async () => {
+    const child = new ChildProcess()
+    vi.mocked(spawn).mockReturnValue(child)
+    const command = runDirectHostCommand('docker', ['compose', 'down'])
+    child.emit('error', Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' }))
+    child.emit('close', -2)
+
+    await expect(command).rejects.toMatchObject({
+      name: 'HostCommandError',
+      exitCode: 1,
+      diagnostic: expect.stringContaining('ENOENT'),
+    })
   })
 })

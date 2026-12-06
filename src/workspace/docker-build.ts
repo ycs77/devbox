@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process'
-import { once } from 'node:events'
 import { join } from 'node:path'
 import { failure, InterruptedError, success, type Result } from '../result.js'
 
@@ -37,22 +36,30 @@ export async function runDockerBuild(
   const interrupt = () => build.kill('SIGINT')
   signal?.addEventListener('abort', interrupt, { once: true })
 
-  let spawnFailed = false
-  build.on('error', () => {
-    spawnFailed = true
+  let spawnError: Error | undefined
+  build.once('error', error => {
+    spawnError = error
   })
-  const [exitCode] = (await once(build, 'close')) as [number | null]
+  const exitCode = await new Promise<number | null>(resolve => {
+    build.once('close', resolve)
+  })
   signal?.removeEventListener('abort', interrupt)
 
   if (signal?.aborted) {
     throw new InterruptedError()
   }
-  if (spawnFailed || exitCode !== 0) {
+  if (spawnError !== undefined || exitCode !== 0) {
     return failure({
       kind: 'operational',
       code: 'docker-build-failed',
-      observed: `Docker failed to build ${invocation.image}.`,
-      nextAction: 'Inspect the Docker output above; the prior Workspace image is unchanged.',
+      observed:
+        spawnError === undefined
+          ? `Docker failed to build ${invocation.image}.`
+          : `Devbox could not start Docker: ${spawnError.message}`,
+      nextAction:
+        spawnError === undefined
+          ? 'Inspect the Docker output above; the prior Workspace image is unchanged.'
+          : 'Ensure Docker is installed and executable, then retry devbox build.',
     })
   }
   return success(undefined)

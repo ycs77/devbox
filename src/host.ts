@@ -9,8 +9,9 @@ export class HostCommandError extends Error {
     file: string,
     args: readonly string[],
     readonly exitCode: number,
+    readonly diagnostic?: string,
   ) {
-    super(`${file} ${args.join(' ')} exited with status ${exitCode}.`)
+    super(diagnostic ?? `${file} ${args.join(' ')} exited with status ${exitCode}.`)
     this.name = 'HostCommandError'
   }
 }
@@ -18,13 +19,17 @@ export class HostCommandError extends Error {
 const supportedHostAction = 'Start Docker Desktop and ensure Docker Compose is available.'
 
 export async function runHostCommand(file: string, args: readonly string[]): Promise<void> {
-  await execFile(file, args)
+  try {
+    await execFile(file, args)
+  } catch (error) {
+    throw hostCommandError(file, args, error)
+  }
 }
 
 export async function runDirectHostCommand(file: string, args: readonly string[]): Promise<void> {
   return new Promise<void>((resolve, reject) => {
     const command = spawn(file, args, { stdio: 'inherit' })
-    command.once('error', reject)
+    command.once('error', error => reject(hostCommandError(file, args, error)))
     command.once('close', code => {
       if (code === 0) {
         resolve()
@@ -33,6 +38,18 @@ export async function runDirectHostCommand(file: string, args: readonly string[]
       reject(new HostCommandError(file, args, code ?? 1))
     })
   })
+}
+
+function hostCommandError(file: string, args: readonly string[], error: unknown): HostCommandError {
+  if (!(error instanceof Error)) {
+    throw error
+  }
+  const exitCode = 'code' in error && typeof error.code === 'number' ? error.code : 1
+  const diagnostic =
+    'stderr' in error && typeof error.stderr === 'string' && error.stderr.trim() !== ''
+      ? error.stderr.trim()
+      : error.message
+  return new HostCommandError(file, args, exitCode, diagnostic)
 }
 
 export async function validateSupportedHost(): Promise<Result<void>> {

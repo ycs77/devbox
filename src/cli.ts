@@ -205,6 +205,9 @@ async function main(): Promise<number> {
     }
 
     if (error instanceof HostCommandError) {
+      if (error.diagnostic !== undefined) {
+        process.stderr.write(`${error.diagnostic}\n`)
+      }
       return error.exitCode
     }
 

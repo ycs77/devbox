@@ -189,6 +189,23 @@ describe('Sandbox lifecycle commands', () => {
     ])
   })
 
+  it('does not start Compose after volume creation fails and releases the Project lock', async () => {
+    const sandbox = await temporaryDirectory()
+    const root = join(sandbox, 'project')
+    const devboxHome = join(sandbox, 'user-state', '.devbox')
+    await mkdir(root)
+    const { stateDirectory } = await createProjectState(root, devboxHome)
+    const composePath = join(stateDirectory, 'compose.yaml')
+    const retainedCompose = await readFile(composePath, 'utf8')
+    const failed = new HostCommandError('docker', ['volume', 'create'], 17)
+    vi.mocked(runHostCommand).mockRejectedValueOnce(failed)
+
+    await expect(runSandboxLifecycle('up', { root, devboxHome })).rejects.toBe(failed)
+    expect(runDirectHostCommand).not.toHaveBeenCalled()
+    expect(await readFile(composePath, 'utf8')).toBe(retainedCompose)
+    expect(await runSandboxLifecycle('up', { root, devboxHome })).toEqual(success(undefined))
+  })
+
   it.each(['missing', 'invalid'] as const)(
     'fails before invoking Docker when the retained Compose definition is %s',
     async state => {
