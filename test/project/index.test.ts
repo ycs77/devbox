@@ -212,14 +212,14 @@ describe('initializeProject', () => {
     })
     expect(parse(await readFile(join(devboxHome, 'config.yaml'), 'utf8'))).toMatchObject({
       version: 1,
-      node: ['24'],
+      node: ['26'],
       agent: [],
       agent_notifications: true,
     })
     expect(parse(await readFile(join(result.stateDirectory, 'config.yaml'), 'utf8'))).toMatchObject(
       {
         version: 1,
-        node: '24',
+        node: '26',
         ports: ['APP_PORT:5173:5173'],
       },
     )
@@ -361,12 +361,12 @@ describe('initializeProject', () => {
       if (scope === 'global') {
         vi.mocked(editGlobal).mockResolvedValueOnce({
           version: 1,
-          node: ['26'],
+          node: ['12'],
           agent: [],
           agent_notifications: true,
         })
       } else {
-        vi.mocked(editLocal).mockResolvedValueOnce({ version: 1, node: '26', ports: [] })
+        vi.mocked(editLocal).mockResolvedValueOnce({ version: 1, node: '12', ports: [] })
       }
 
       const result = await initializeProject({ root, devboxHome })
@@ -630,8 +630,8 @@ describe('configuration boundaries', () => {
           : join(devboxHome, 'config.yaml')
       const manualYaml =
         scope === 'local'
-          ? '# manual ports\nversion: 1\nnode: "24"\nports:\n  - 3000:3000\n'
-          : '# manual Agents\nversion: 1\nnode: ["24"]\nagent: [codex]\nagent_notifications: false\n'
+          ? '# manual ports\nversion: 1\nnode: "26"\nports:\n  - 3000:3000\n'
+          : '# manual Agents\nversion: 1\nnode: ["26"]\nagent: [codex]\nagent_notifications: false\n'
       await writeFile(yamlPath, manualYaml)
       // Global refresh includes retained registrations whose Project root is absent.
       if (scope === 'global') {
@@ -683,7 +683,7 @@ describe('configuration boundaries', () => {
       const retained = await readFile(composePath, 'utf8')
       await writeFile(
         join(project.stateDirectory, 'config.yaml'),
-        'version: 1\nnode: "24"\nports: ["3000:3000"]\n',
+        'version: 1\nnode: "26"\nports: ["3000:3000"]\n',
       )
 
       vi.mocked(confirm).mockImplementation(async () => false)
@@ -770,7 +770,7 @@ describe('configuration boundaries', () => {
     })
     vi.mocked(editGlobal).mockResolvedValueOnce({
       version: 1,
-      node: ['24'],
+      node: ['26'],
       agent: ['codex'],
       agent_notifications: false,
     })
@@ -791,7 +791,7 @@ describe('configuration boundaries', () => {
         ).toMatchObject({
           services: {
             devbox: {
-              environment: { NODE_VERSION: '24' },
+              environment: { NODE_VERSION: '26' },
               volumes: expect.arrayContaining([
                 {
                   type: 'volume',
@@ -975,12 +975,12 @@ describe('configuration boundaries', () => {
 
     vi.mocked(editGlobal).mockImplementation(async () => ({
       version: 1,
-      node: ['26'],
+      node: ['12'],
       agent: [],
       agent_notifications: true,
     }))
     const globalResult = await configureGlobal({ devboxHome })
-    vi.mocked(editLocal).mockImplementation(async () => ({ version: 1, node: '26', ports: [] }))
+    vi.mocked(editLocal).mockImplementation(async () => ({ version: 1, node: '12', ports: [] }))
     const localResult = await configureLocalProject({ root: projectRoot, devboxHome })
 
     expect(globalResult).toMatchObject({

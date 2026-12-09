@@ -47,7 +47,7 @@ RUN ARCH= OPENSSL_ARCH= && dpkgArch="$(dpkg --print-architecture)" \
       *) echo "unsupported architecture"; exit 1 ;; \
     esac \
     && set -eux \
-    && NODE_RUNTIME_VERSION=22.23.2 \
+    && NODE_RUNTIME_VERSION=22.23.5 \
     && NODE_RUNTIME_ROOT=/opt/devbox/runtimes/node/22 \
     && mkdir -p "$NODE_RUNTIME_ROOT" /tmp/node-source \
     && cd /tmp/node-source \
@@ -95,7 +95,7 @@ RUN ARCH= OPENSSL_ARCH= && dpkgArch="$(dpkg --print-architecture)" \
       *) echo "unsupported architecture"; exit 1 ;; \
     esac \
     && set -eux \
-    && NODE_RUNTIME_VERSION=24.19.0 \
+    && NODE_RUNTIME_VERSION=24.22.3 \
     && NODE_RUNTIME_ROOT=/opt/devbox/runtimes/node/24 \
     && mkdir -p "$NODE_RUNTIME_ROOT" /tmp/node-source \
     && cd /tmp/node-source \
