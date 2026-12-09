@@ -179,7 +179,7 @@ describe('Project filesystem failures', () => {
     const before = await Promise.all(composePaths.map(path => readFile(path, 'utf8')))
     const globalPath = join(devboxHome, 'config.yaml')
     const manualYaml =
-      '# manually selected Agent\nversion: 1\nnode: ["24"]\nagent: [codex]\nagent_notifications: false\n'
+      '# manually selected Agent\nversion: 1\nnode: ["26"]\nagent: [codex]\nagent_notifications: false\n'
     await writeFile(globalPath, manualYaml)
     vi.mocked(rename)
       .mockImplementationOnce(memfsRename)
@@ -297,7 +297,7 @@ describe('Project filesystem failures', () => {
     )
     vi.mocked(editGlobal).mockResolvedValueOnce({
       version: 1,
-      node: ['24'],
+      node: ['26'],
       agent: ['codex'],
       agent_notifications: false,
     })

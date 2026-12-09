@@ -317,8 +317,8 @@ describe('buildWorkspace', () => {
       image: WORKSPACE_IMAGE,
       noCache: true,
     })
-    expect(dockerfile).toContain('NODE_RUNTIME_VERSION=22.23.2')
-    expect(dockerfile).toContain('NODE_RUNTIME_VERSION=24.19.0')
+    expect(dockerfile).toContain('NODE_RUNTIME_VERSION=22.23.5')
+    expect(dockerfile).toContain('NODE_RUNTIME_VERSION=24.22.3')
     expect(dockerfile).toContain('export PATH="/opt/devbox/runtimes/node/24/bin:$PATH"')
     expect(dockerfile).toContain('curl -fsSL https://claude.ai/install.sh | bash')
     expect(dockerfile).toContain(
