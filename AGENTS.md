@@ -22,17 +22,6 @@ Beyond `pnpm check`:
 - **Docker verification**: follow the `verify-devbox` skill with an explicitly selected, exclusively owned disposable daemon; passing `pnpm smoke` does not verify Docker behavior.
 - **Before release**: run `pnpm smoke` and the `verify-devbox` skill.
 
-## AI team
-
-When using a multi-tab Herdr team, roles run in their namesake tabs as needed:
-
-- **orchestrator**: Coordinate tasks across active tabs and report back to the user.
-- **plan**: Clarify scope and tradeoffs, produce plans or specs, and edit design or domain docs when asked.
-- **build**: Primary code writer. Implement approved changes and run the required verification.
-- **review**: Read-only auditor. Review the requested scope—plans, uncommitted changes, commits, or docs—and report findings.
-
-Treat a dispatched task as done only after the tab posts its actual report—Herdr `idle` status can appear while the tab's background subagents are still running.
-
 ## Agent skills
 
 ### Product brief
